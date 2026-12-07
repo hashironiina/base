@@ -461,8 +461,15 @@ module.exports = async (req, res) => {
     // Всё остальное только для редакторов
     // Старший бариста: только свои действия и только в рамках своей локации
     let scope = null;
-    if (me.role === 'senior' && ['progress', 'exportResults', 'seniorTrainees', 'seniorAdd', 'seniorDetach'].includes(action)) {
-      const locIds = await myLocIds(me);
+    // Режим просмотра: редактор видит данные выбранного старшего бариста (только чтение)
+    let actor = me;
+    if (me.role === 'admin' && d.preview_senior && ['progress', 'exportResults', 'seniorTrainees'].includes(action)) {
+      const t = chk(await db.from('users').select('*').eq('telegram_id', Number(d.preview_senior))).data[0];
+      if (!t || t.role !== 'senior') throw new Error('Старший бариста не найден');
+      actor = t;
+    }
+    if (actor.role === 'senior' && ['progress', 'exportResults', 'seniorTrainees', 'seniorAdd', 'seniorDetach'].includes(action)) {
+      const locIds = await myLocIds(actor);
       if (!locIds.length) throw new Error('Тебе пока не назначена локация. Напиши шеф-баристе');
       const people = chk(await db.from('users').select('telegram_id,name,role,stage,location_id').in('location_id', locIds)).data;
       scope = { people, ids: people.map((p) => p.telegram_id), locIds };
@@ -530,7 +537,7 @@ module.exports = async (req, res) => {
         });
       }
       staff.sort((a, b) => (a.role === b.role ? 0 : a.role === 'senior' ? -1 : 1) || a.name.localeCompare(b.name, 'ru'));
-      out.staff = staff.map((x) => ({ name: x.name, role: x.role, locs: x.locs, me: x.telegram_id === me.telegram_id, id: x.role === 'reader' ? x.telegram_id : undefined }));
+      out.staff = staff.map((x) => ({ name: x.name, role: x.role, locs: x.locs, me: x.telegram_id === actor.telegram_id, id: x.role === 'reader' ? x.telegram_id : undefined }));
     }
     else if (action === 'seniorDetach') {
       // Старший бариста убирает бариста или стажёра со своей локации. Человек НЕ удаляется:
@@ -629,6 +636,15 @@ module.exports = async (req, res) => {
       if (sg && d.status !== 'new' && sg.created_by !== me.telegram_id) {
         await tgSend(sg.created_by, '💡 Твоё предложение №' + sg.id + ': ' + (d.status === 'done' ? 'сделано, спасибо!' : 'рассмотрено'), appUrl);
       }
+    }
+    else if (action === 'articleFiles') {
+      // Прикреплённые файлы сохраняются сразу (без кнопки «Сохранить» у статьи).
+      // Сами файлы в хранилище остаются, чтобы «История» могла вернуть старую версию
+      const files = (Array.isArray(d.files) ? d.files : [])
+        .filter((f) => f && typeof f.path === 'string' && f.path.startsWith('files/'))
+        .slice(0, 10)
+        .map((f) => ({ path: f.path, title: String(f.title || 'Файл').slice(0, 200), size: Number(f.size) || 0 }));
+      chk(await db.from('articles').update({ files, updated_at: new Date().toISOString(), updated_by: me.telegram_id }).eq('id', d.id));
     }
     else if (action === 'fileUrl') {
       // Адрес для прямой загрузки файла в хранилище (в обход лимита размера Vercel)
