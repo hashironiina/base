@@ -343,6 +343,22 @@ async function broadcast(users, text, appUrl) {
   return { sent, failed };
 }
 
+// Уведомление старшим бариста локации (основной или дополнительной), на которой работает человек
+async function notifySeniors(person, text, appUrl) {
+  if (!person.location_id) return;
+  const ids = new Set();
+  const list = [];
+  const add = (u) => { if (!ids.has(u.telegram_id)) { ids.add(u.telegram_id); list.push(u); } };
+  chk(await db.from('users').select('telegram_id,name').eq('role', 'senior').eq('location_id', person.location_id)).data.forEach(add);
+  const ur = await db.from('user_locations').select('telegram_id').eq('location_id', person.location_id);
+  if (!ur.error && ur.data.length) {
+    chk(await db.from('users').select('telegram_id,name').eq('role', 'senior').in('telegram_id', ur.data.map((x) => x.telegram_id))).data.forEach(add);
+  }
+  if (!list.length) return;
+  const l = chk(await db.from('locations').select('name').eq('id', person.location_id)).data[0];
+  await broadcast(list, text.replace('{loc}', l ? ' на локации «' + l.name + '»' : ''), appUrl);
+}
+
 // Если стажёр прошёл последний этап, он автоматически становится бариста
 async function promoteIfDone(me, newStage, appUrl) {
   const top = chk(await db.from('articles').select('stage').in('access', ['staff', 'all']).eq('draft', false).is('deleted_at', null)
@@ -353,6 +369,7 @@ async function promoteIfDone(me, newStage, appUrl) {
   const admins = chk(await db.from('users').select('telegram_id,name').eq('role', 'admin')).data;
   await broadcast(admins, '🎓 ' + me.name + ' прошёл(а) обучение. Роль изменена: стажёр → бариста.', appUrl);
   await tgSend(me.telegram_id, '🎉 Обучение пройдено! Теперь тебе открыты все материалы.', appUrl);
+  await notifySeniors(me, '🎓 ' + me.name + '{loc} прошёл(а) обучение и стал(а) бариста', appUrl);
   return true;
 }
 
@@ -797,7 +814,11 @@ module.exports = async (req, res) => {
     else if (action === 'setRole') {
       if (Number(d.telegram_id) === me.telegram_id) throw new Error('Свою роль менять нельзя');
       if (!['admin', 'reader', 'partner', 'trainee', 'senior'].includes(d.role)) throw new Error('Неверная роль');
+      const was = chk(await db.from('users').select('telegram_id,name,role,location_id').eq('telegram_id', d.telegram_id)).data[0];
       chk(await db.from('users').update({ role: d.role }).eq('telegram_id', d.telegram_id));
+      if (was && was.role === 'trainee' && d.role === 'reader') {
+        await notifySeniors(was, '🎓 ' + was.name + '{loc} переведён(а) из стажёров в бариста', appUrl);
+      }
     }
     else if (action === 'setStage') chk(await db.from('users')
       .update({ stage: Math.max(1, Number(d.stage) || 1) }).eq('telegram_id', d.telegram_id));
