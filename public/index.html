@@ -85,8 +85,8 @@ async function api(url,body){
   if(!r.ok)throw new Error(j.error||r.status);
   return j;
 }
-const ERR={read_first:'Сначала отметь все статьи этапа как прочитанные',no_quiz:'Для этого этапа нет теста',trainee_only:'Тест только для стажёров'};
-const act=async b=>{try{return await api('/api/act',b)}catch(e){tg.showAlert(ERR[e.message]||('Ошибка: '+e.message));throw e}};
+const ERR={413:'Файл слишком большой для загрузки (до 3 МБ)',read_first:'Сначала отметь все статьи этапа как прочитанные',no_quiz:'Для этого этапа нет теста',trainee_only:'Тест только для стажёров'};
+const act=async b=>{try{if(PV&&PV.as==='senior'&&['progress','exportResults','seniorTrainees'].includes(b.action))b={...b,preview_senior:PV.who};return await api('/api/act',b)}catch(e){tg.showAlert(ERR[e.message]||('Ошибка: '+e.message));throw e}};
 const go=t=>{view={t};render()};
 tg.BackButton.onClick(()=>{if(document.getElementById('lb'))return closeImg();view={t:'list'};render()});
 
@@ -155,6 +155,7 @@ function editA(id){
 function edit(){
   const cur=document.getElementById('ed');if(cur)E.html=cur.innerHTML;
   $.innerHTML=H+`<h2>${E.id?'Изменить':'Новая статья'}</h2>
+  <div class=row><button class=main onclick="saveA()">Сохранить</button></div>
   <select onchange="E.section_id=+this.value">${D.sections.map(s=>`<option value=${s.id} ${s.id===E.section_id?'selected':''}>${esc(s.title)}</option>`).join('')}</select>
   <select onchange="E.access=this.value"><option value=staff ${E.access==='staff'?'selected':''}>Видят: бариста</option><option value=partners ${E.access==='partners'?'selected':''}>Видят: партнёры</option><option value=all ${E.access==='all'?'selected':''}>Видят: все</option></select>
   <select onchange="E.stage=+this.value"><option value=0 ${!E.stage?'selected':''}>Стажёр не видит</option>${[1,2,3,4,5,6].map(n=>`<option value=${n} ${E.stage===n?'selected':''}>Стажёр: этап ${n}</option>`).join('')}</select>
@@ -165,8 +166,8 @@ function edit(){
   <div id=ed class="ed rich" contenteditable=true oninput="E.html=this.innerHTML">${clean(E.html)}</div>
   ${E.images.map((n,i)=>`<div><img src="${E.prev[n]||''}"><button class=danger onclick="E.images.splice(${i},1);edit()">Убрать фото</button></div>`).join('')}
   <p class=hint>Добавить фото:</p><input type=file accept="image/*" multiple onchange="addImgs(this.files)">
-  <p class=hint>Файлы для скачивания (PDF, Word):</p>
-  ${E.files.map((f,i)=>`<div class=row><span style="flex:1">📄 ${esc(f.title)}</span><button class=danger onclick="E.files.splice(${i},1);edit()">✕</button></div>`).join('')}
+  <p class=hint>Файлы для скачивания (PDF, Word). У существующей статьи добавление и удаление файла сохраняются сразу:</p>
+  ${E.files.map((f,i)=>`<div class=row><span style="flex:1">📄 ${esc(f.title)}</span><button class=danger onclick="rmFile(${i})">✕</button></div>`).join('')}
   <input type=file accept=".pdf,.doc,.docx,application/pdf" multiple onchange="addFiles(this.files)"><p id=fs class=hint></p>
   <label class=opt><input type=checkbox ${E.draft?'checked':''} onchange="E.draft=this.checked">Черновик (пока не виден другим)</label>
   <label class=opt><input type=checkbox onchange="E.notify=this.checked">Отправить уведомление в Telegram</label>
@@ -249,6 +250,7 @@ async function myloc(){
 }
 let MYR=null;
 function detachAt(kind,i){
+  if(D.preview)return tg.showAlert('Режим просмотра: убирать людей нельзя');
   const x=kind==='t'?MYR.items[i]:MYR.staff[i];
   const id=kind==='t'?x.telegram_id:x.id;
   tg.showConfirm('Убрать «'+x.name+'» с локации? Человек останется в приложении без локации, его результаты сохранятся.',async ok=>{
@@ -258,6 +260,7 @@ function detachAt(kind,i){
   });
 }
 async function addTrainee(){
+  if(D.preview)return tg.showAlert('Режим просмотра: добавлять людей нельзя');
   const n=document.getElementById('sn1').value.trim(),i=document.getElementById('si1').value.trim(),s=document.getElementById('sl1');
   if(!n||!/^\d+$/.test(i))return tg.showAlert('Нужны имя и ID из цифр');
   await act({action:'seniorAdd',name:n,telegram_id:i,location_id:s?s.value:undefined});
@@ -518,9 +521,23 @@ function filesHtml(a){
   return '<div style="margin-top:14px"><b>Файлы для скачивания</b></div>'+a.files.map((f,i)=>`<div class=item onclick="dl(${i})"><span style="flex:1">📄 ${esc(f.title)}</span><span class=tag>${fsz(f.size)} · скачать</span></div>`).join('');
 }
 function dl(i){const u=FU[i];if(!u)return tg.showAlert('Ссылка не создалась, закрой и снова открой приложение');tg.openLink(u)}
+const filesPayload=()=>E.files.map(f=>({path:f.path,title:f.title,size:f.size}));
+// У существующей статьи изменения файлов записываются сразу; у новой — вместе со статьёй
+async function syncFiles(){
+  if(!E.id){edit();return}
+  await act({action:'articleFiles',id:E.id,files:filesPayload()});
+  await load();
+}
 async function addFiles(files){
+  const before=E.files.length;
   for(const f of files){try{await uploadFile(f)}catch(e){}}
-  edit();
+  const added=E.files.length-before;
+  try{await syncFiles()}catch(e){edit()}
+  if(added>0)tg.showAlert(E.id?'Файл добавлен в статью и сохранён':'Файл загружен. Нажми «Сохранить», чтобы создать статью');
+}
+async function rmFile(i){
+  E.files.splice(i,1);
+  try{await syncFiles()}catch(e){edit()}
 }
 async function uploadFile(f){
   const ext=(f.name.match(/\.(pdf|docx?)$/i)||[])[0];
@@ -528,14 +545,15 @@ async function uploadFile(f){
   if(f.size>20e6)return tg.showAlert('Файл больше 20 МБ');
   setFS('Загружаю «'+f.name+'»…');
   const u=await act({action:'fileUrl',ext:ext.toLowerCase()});
-  let ok=false;
+  let ok=false,why='';
   try{
     const fd=new FormData();fd.append('cacheControl','3600');fd.append('',f);
     const r=await fetch(u.signedUrl,{method:'PUT',body:fd,headers:{'x-upsert':'false'}});
     ok=r.ok;
-  }catch(e){}
+    if(!ok)why='ответ хранилища '+r.status;
+  }catch(e){why='нет связи с хранилищем ('+e.message+')'}
   if(!ok){
-    if(f.size>3e6){setFS('');return tg.showAlert('Не удалось загрузить файл. Попробуй файл меньше 3 МБ.')}
+    if(f.size>3e6){setFS('');return tg.showAlert('Не удалось загрузить файл: '+why+'. Попробуй файл меньше 3 МБ или пришли мне этот текст ошибки.')}
     const data=await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(fr.result.split(',')[1]);fr.readAsDataURL(f)});
     await act({action:'fileUpload',path:u.path,data});
   }
@@ -682,19 +700,28 @@ async function markRead(id){
 }
 
 // ===== Просмотр приложения глазами других ролей (только редактор) =====
-const PVL={reader:'Бариста',trainee:'Стажёр',partner:'Партнёр'};
+const PVL={reader:'Бариста',trainee:'Стажёр',partner:'Партнёр',senior:'Старший бариста'};
 function pvBar(){
   let b=document.getElementById('pvbar');
   if(!D.preview){if(b)b.remove();return}
   if(!b){b=document.createElement('div');b.id='pvbar';document.body.appendChild(b)}
-  b.innerHTML=`<span>👁 Просмотр: ${PVL[D.preview.as]}${D.preview.as==='trainee'?' · этап '+D.preview.stage:''}</span><button onclick="exitPV()">Выйти</button>`;
+  b.innerHTML=`<span>👁 Просмотр: ${PVL[D.preview.as]}${D.preview.as==='trainee'?' · этап '+D.preview.stage:''}${D.preview.as==='senior'&&PV&&PV.name?' · '+esc(PV.name):''}</span><button onclick="exitPV()">Выйти</button>`;
 }
-function startPV(as){PV={as,stage:as==='trainee'?+document.getElementById('pst').value:undefined};view={t:'list'};load()}
+function startPV(as,who,name){PV={as,stage:as==='trainee'?+document.getElementById('pst').value:undefined,who,name};view={t:'list'};load()}
+function startSenior(){
+  const s=document.getElementById('psr');
+  if(!s||!s.value)return tg.showAlert('Сначала выбери старшего бариста');
+  startPV('senior',+s.value,s.options[s.selectedIndex].text);
+}
 function exitPV(){PV=null;view={t:'list'};load()}
-function preview(){
-  $.innerHTML=H+'<h2>Посмотреть как</h2><p class=hint>Приложение откроется так, как его видит выбранный человек. Ничего не сохраняется: отметки «прочитано» и результаты тестов не записываются. Выйти можно кнопкой внизу экрана.</p>'+
+async function preview(){
+  $.innerHTML=H+'Загрузка…';
+  const {users:U}=await act({action:'listUsers'});
+  const S=U.filter(u=>u.role==='senior');
+  $.innerHTML=H+'<h2>Посмотреть как</h2><p class=hint>Приложение откроется так, как его видит выбранный человек. Ничего не сохраняется: отметки «прочитано», результаты тестов, добавление и удаление людей не выполняются. Выйти можно кнопкой внизу экрана.</p>'+
     '<div class=row><button class=main onclick="startPV(\'reader\')">Как бариста</button><button class=main onclick="startPV(\'partner\')">Как партнёр</button></div>'+
-    '<h3>Как стажёр</h3><select id=pst>'+[1,2,3,4,5,6].map(n=>`<option value=${n}>Этап ${n}</option>`).join('')+'</select><div class=row><button class=main onclick="startPV(\'trainee\')">Открыть как стажёр</button></div>';
+    '<h3>Как стажёр</h3><select id=pst>'+[1,2,3,4,5,6].map(n=>`<option value=${n}>Этап ${n}</option>`).join('')+'</select><div class=row><button class=main onclick="startPV(\'trainee\')">Открыть как стажёр</button></div>'+
+    '<h3>Как старший бариста</h3>'+(S.length?`<select id=psr>${S.map(u=>`<option value=${u.telegram_id}>${esc(u.name)}</option>`).join('')}</select><div class=row><button class=main onclick="startSenior()">Открыть как старший бариста</button></div><p class=hint>Ты увидишь «Мою локацию» и «Прогресс стажёров» именно этого человека: его локации, стажёров и бариста.</p>`:'<p class=hint>Сначала назначь кого-нибудь старшим бариста в разделе «Люди».</p>');
 }
 
 // ===== Стажёры: этапы и тесты =====
