@@ -485,7 +485,7 @@ module.exports = async (req, res) => {
       if (!t || t.role !== 'senior') throw new Error('Старший бариста не найден');
       actor = t;
     }
-    if (actor.role === 'senior' && ['progress', 'exportResults', 'seniorTrainees', 'seniorAdd', 'seniorDetach'].includes(action)) {
+    if (actor.role === 'senior' && ['progress', 'exportResults', 'seniorTrainees', 'seniorAdd', 'seniorDetach', 'seniorDeleteTrainee'].includes(action)) {
       const locIds = await myLocIds(actor);
       if (!locIds.length) throw new Error('Тебе пока не назначена локация. Напиши шеф-баристе');
       const people = chk(await db.from('users').select('telegram_id,name,role,stage,location_id').in('location_id', locIds)).data;
@@ -556,12 +556,33 @@ module.exports = async (req, res) => {
       staff.sort((a, b) => (a.role === b.role ? 0 : a.role === 'senior' ? -1 : 1) || a.name.localeCompare(b.name, 'ru'));
       out.staff = staff.map((x) => ({ name: x.name, role: x.role, locs: x.locs, me: x.telegram_id === actor.telegram_id, id: x.role === 'reader' ? x.telegram_id : undefined }));
     }
+    else if (action === 'seniorDeleteTrainee') {
+      // Полное удаление стажёра своей локации. Вместе с ним удаляются прогресс и результаты тестов,
+      // поэтому перед удалением редакторам отправляется копия результатов; если отправить не удалось, удаление отменяется
+      if (!scope) throw new Error('Только для старшего бариста');
+      const t = scope.people.find((p) => p.telegram_id === Number(d.telegram_id) && p.role === 'trainee');
+      if (!t) throw new Error('Стажёр не найден на твоих локациях');
+      const admins = chk(await db.from('users').select('telegram_id,name').eq('role', 'admin')).data;
+      const att = chk(await db.from('quiz_attempts').select('telegram_id,stage,score,passed,created_at,detail')
+        .eq('telegram_id', t.telegram_id).order('created_at', { ascending: true })).data;
+      if (att.length) {
+        const f = buildExport({ att, names: { [t.telegram_id]: t.name }, format: 'doc', tz: d.tz });
+        let delivered = 0;
+        for (const a of admins) {
+          if (await tgSendDoc(a.telegram_id, f.filename, f.buffer, f.mime, 'Копия результатов тестов перед удалением стажёра ' + t.name)) delivered++;
+        }
+        if (!delivered) throw new Error('Не удалось отправить редактору копию результатов, поэтому стажёр не удалён. Напиши шеф-баристе');
+      }
+      chk(await db.from('users').delete().eq('telegram_id', t.telegram_id));
+      const l = chk(await db.from('locations').select('name').eq('id', t.location_id)).data[0];
+      await broadcast(admins, '🗑 ' + me.name + ' (старший бариста) удалил(а) стажёра ' + t.name + (l ? ' с локации «' + l.name + '»' : '') + ' из приложения' + (att.length ? '. Копия результатов тестов отправлена выше' : ''), appUrl);
+    }
     else if (action === 'seniorDetach') {
       // Старший бариста убирает бариста или стажёра со своей локации. Человек НЕ удаляется:
       // он остаётся в приложении без локации, все его результаты сохраняются
       if (!scope) throw new Error('Только для старшего бариста');
-      const t = scope.people.find((p) => p.telegram_id === Number(d.telegram_id) && (p.role === 'trainee' || p.role === 'reader'));
-      if (!t) throw new Error('Сотрудник не найден на твоих локациях (убрать можно только бариста и стажёров)');
+      const t = scope.people.find((p) => p.telegram_id === Number(d.telegram_id) && p.role === 'reader');
+      if (!t) throw new Error('Сотрудник не найден на твоих локациях (с локации убирается только бариста, а стажёра можно удалить)');
       chk(await db.from('users').update({ location_id: null }).eq('telegram_id', t.telegram_id));
       const l = chk(await db.from('locations').select('name').eq('id', t.location_id)).data[0];
       const admins = chk(await db.from('users').select('telegram_id,name').eq('role', 'admin')).data;
