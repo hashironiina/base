@@ -230,7 +230,7 @@ async function users(){
   $.innerHTML=H+'<h2>Люди с доступом</h2>'+
   `<div class=card style="cursor:default"><b>Добавить человека</b><input id=un placeholder="Имя"><input id=ui placeholder="Telegram ID (число)" inputmode=numeric><select id=ur><option value=reader>Только читает</option><option value=senior>Старший бариста</option><option value=trainee>Стажёр</option><option value=partner>Партнёр</option><option value=admin>Редактор</option></select>${LOCS.length?`<select id=ul><option value="">Без локации</option>${LOCS.map(l=>`<option value=${l.id}>📍 ${esc(l.name)}</option>`).join('')}</select>`:''}<div class=row><button class=main onclick="addU()">Добавить</button></div><small class=hint>Свой ID бариста узнаёт у бота @userinfobot. Когда человек откроет приложение без доступа, он увидит свой ID на экране.</small></div>`+
   `<h3>Список (${U.length})</h3>`+
-  U.map(u=>`<div class=row><span style="flex:1">${esc(u.name)} · ${lab(u)}${lname(u)}<br><small class=hint>${u.telegram_id}</small></span>${roleSel(u)}${locSel(u)}${exSel(u)}${u.role==='trainee'?`<button onclick="stg(${u.telegram_id},${u.stage-1})">−</button><button onclick="stg(${u.telegram_id},${u.stage+1})">+</button>`:''}<button class=danger onclick="delU(${u.telegram_id})">✕</button></div>`).join('');
+  U.map(u=>`<div class=row><span style="flex:1">${esc(u.name)} · ${lab(u)}${lname(u)}<br><small class=hint>${u.telegram_id}</small></span>${roleSel(u)}${locSel(u)}${exSel(u)}${u.role==='trainee'?`<button onclick="stg(${u.telegram_id},${u.stage-1})">−</button><button onclick="stg(${u.telegram_id},${u.stage+1})">+</button>`:''}<button onclick="rnBox(${u.telegram_id})">✏</button><button class=danger onclick="delU(${u.telegram_id})">✕</button></div><div id="rn${u.telegram_id}" class=row style="display:none"><input id="rni${u.telegram_id}" value="${esc(u.name)}"><button class=main onclick="doRename(${u.telegram_id},false)">Сохранить имя</button></div>`).join('');
 }
 // ===== Старший бариста: стажёры своей локации =====
 function seniorRow(){
@@ -244,11 +244,23 @@ async function myloc(){
   $.innerHTML=H+'<h2>Моя локация</h2><p class=hint>📍 '+(L.map(l=>esc(l.name)).join(', ')||'—')+'</p>'+
     `<div class=card style="cursor:default"><b>Добавить стажёра</b><input id=sn1 placeholder="Имя"><input id=si1 placeholder="Telegram ID (число)" inputmode=numeric>${L.length>1?`<select id=sl1>${L.map(l=>`<option value=${l.id}>📍 ${esc(l.name)}</option>`).join('')}</select>`:''}<div class=row><button class=main onclick="addTrainee()">Добавить</button></div><small class=hint>Стажёр начнёт с этапа 1. Свой ID он узнаёт у бота @userinfobot. Результаты тестов и прогресс: кнопка «Прогресс стажёров».</small></div>`+
     `<h3>Стажёры (${r.items.length})</h3>`+
-    (r.items.map((t,i)=>`<div class=card style="cursor:default"><b>${esc(t.name)}</b> — этап ${t.stage}${L.length>1&&nm(t.location_id)?' · 📍 '+nm(t.location_id):''}<br><small class=hint>${t.telegram_id}</small><div class=row><button class=danger onclick="delTrainee(${i})">Удалить стажёра</button></div></div>`).join('')||'<p class=hint>Стажёров пока нет.</p>')+
+    (r.items.map((t,i)=>`<div class=card style="cursor:default"><b>${esc(t.name)}</b> — этап ${t.stage}${L.length>1&&nm(t.location_id)?' · 📍 '+nm(t.location_id):''}<br><small class=hint>${t.telegram_id}</small><div class=row><button onclick="rnBox(${t.telegram_id})">✏ Имя</button><button class=danger onclick="delTrainee(${i})">Удалить стажёра</button></div><div id="rn${t.telegram_id}" class=row style="display:none"><input id="rni${t.telegram_id}" value="${esc(t.name)}"><button class=main onclick="doRename(${t.telegram_id},true)">Сохранить имя</button></div></div>`).join('')||'<p class=hint>Стажёров пока нет.</p>')+
     `<h3>Бариста (${(r.staff||[]).length})</h3>`+
-    ((r.staff||[]).map((x,i)=>`<div class=card style="cursor:default"><b>${esc(x.name)}</b>${x.me?' (ты)':''}${x.role==='senior'?' · <i>старший бариста</i>':''}${L.length>1?'<br><small class=hint>📍 '+x.locs.map(nm).filter(Boolean).join(', ')+'</small>':''}${x.id?`<div class=row><button onclick="detachAt('s',${i})">Убрать с локации</button></div>`:''}</div>`).join('')||'<p class=hint>Других бариста на твоих локациях пока нет.</p>');
+    ((r.staff||[]).map((x,i)=>`<div class=card style="cursor:default"><b>${esc(x.name)}</b>${x.me?' (ты)':''}${x.role==='senior'?' · <i>старший бариста</i>':''}${L.length>1?'<br><small class=hint>📍 '+x.locs.map(nm).filter(Boolean).join(', ')+'</small>':''}${x.id?`<div class=row><button onclick="rnBox(${x.id})">✏ Имя</button><button onclick="detachAt('s',${i})">Убрать с локации</button></div><div id="rn${x.id}" class=row style="display:none"><input id="rni${x.id}" value="${esc(x.name)}"><button class=main onclick="doRename(${x.id},true)">Сохранить имя</button></div>`:''}</div>`).join('')||'<p class=hint>Других бариста на твоих локациях пока нет.</p>');
 }
 let MYR=null;
+function rnBox(id){
+  const e=document.getElementById('rn'+id);
+  e.style.display=e.style.display==='flex'?'none':'flex';
+  if(e.style.display==='flex')document.getElementById('rni'+id).focus();
+}
+async function doRename(id,senior){
+  const v=document.getElementById('rni'+id).value.trim();
+  if(!v)return tg.showAlert('Впиши имя');
+  if(D.preview)return tg.showAlert('Режим просмотра: имена менять нельзя');
+  await act({action:senior?'seniorRename':'renameUser',telegram_id:id,name:v});
+  senior?myloc():users();
+}
 function delTrainee(i){
   if(D.preview)return tg.showAlert('Режим просмотра: удалять людей нельзя');
   const x=MYR.items[i];
