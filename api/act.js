@@ -485,7 +485,7 @@ module.exports = async (req, res) => {
       if (!t || t.role !== 'senior') throw new Error('Старший бариста не найден');
       actor = t;
     }
-    if (actor.role === 'senior' && ['progress', 'exportResults', 'seniorTrainees', 'seniorAdd', 'seniorDetach', 'seniorDeleteTrainee'].includes(action)) {
+    if (actor.role === 'senior' && ['progress', 'exportResults', 'seniorTrainees', 'seniorAdd', 'seniorDetach', 'seniorDeleteTrainee', 'seniorRename'].includes(action)) {
       const locIds = await myLocIds(actor);
       if (!locIds.length) throw new Error('Тебе пока не назначена локация. Напиши шеф-баристе');
       const people = chk(await db.from('users').select('telegram_id,name,role,stage,location_id').in('location_id', locIds)).data;
@@ -555,6 +555,17 @@ module.exports = async (req, res) => {
       }
       staff.sort((a, b) => (a.role === b.role ? 0 : a.role === 'senior' ? -1 : 1) || a.name.localeCompare(b.name, 'ru'));
       out.staff = staff.map((x) => ({ name: x.name, role: x.role, locs: x.locs, me: x.telegram_id === actor.telegram_id, id: x.role === 'reader' ? x.telegram_id : undefined }));
+    }
+    else if (action === 'seniorRename') {
+      // Старший бариста меняет имя бариста или стажёра своей локации
+      if (!scope) throw new Error('Только для старшего бариста');
+      const name = String(d.name || '').trim().slice(0, 80);
+      if (!name) throw new Error('Впиши имя');
+      const t = scope.people.find((p) => p.telegram_id === Number(d.telegram_id) && (p.role === 'reader' || p.role === 'trainee'));
+      if (!t) throw new Error('Менять имя можно только бариста и стажёрам твоих локаций');
+      chk(await db.from('users').update({ name }).eq('telegram_id', t.telegram_id));
+      const admins = chk(await db.from('users').select('telegram_id,name').eq('role', 'admin')).data;
+      await broadcast(admins, '✏ ' + me.name + ' (старший бариста) изменил(а) имя «' + t.name + '» на «' + name + '»', appUrl);
     }
     else if (action === 'seniorDeleteTrainee') {
       // Полное удаление стажёра своей локации. Вместе с ним удаляются прогресс и результаты тестов,
@@ -791,6 +802,11 @@ module.exports = async (req, res) => {
       role: ['admin', 'partner', 'trainee', 'senior'].includes(d.role) ? d.role : 'reader',
       ...(Number(d.location_id) ? { location_id: Number(d.location_id) } : {}),
     }));
+    else if (action === 'renameUser') {
+      const name = String(d.name || '').trim().slice(0, 80);
+      if (!name) throw new Error('Впиши имя');
+      chk(await db.from('users').update({ name }).eq('telegram_id', d.telegram_id));
+    }
     else if (action === 'setLocation') chk(await db.from('users').update({ location_id: Number(d.location_id) || null }).eq('telegram_id', d.telegram_id));
     else if (action === 'userLocAdd') {
       const u = chk(await db.from('users').select('telegram_id,role,location_id').eq('telegram_id', d.telegram_id)).data[0];
