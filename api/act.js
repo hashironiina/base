@@ -715,12 +715,21 @@ module.exports = async (req, res) => {
     }
     else if (action === 'exportResults') {
       // Выгрузка результатов тестов: Word (.docx) с разбором ошибок или Excel (.csv)
+      // Выгрузка только по выбранной локации (редактор: любая или «без локации»; старший: в пределах своих)
+      let allowIds = scope ? scope.ids : null;
+      if (d.location_id) {
+        const lf = d.location_id === 'none'
+          ? chk(await db.from('users').select('telegram_id').is('location_id', null)).data
+          : chk(await db.from('users').select('telegram_id').eq('location_id', Number(d.location_id))).data;
+        const ids = lf.map((u) => u.telegram_id);
+        allowIds = allowIds ? ids.filter((x) => allowIds.includes(x)) : ids;
+      }
       let att = [];
       for (let i = 0; ; i += 1000) {
         let q = db.from('quiz_attempts').select('telegram_id,stage,score,passed,created_at,detail')
           .order('created_at', { ascending: true }).range(i, i + 999);
         if (d.telegram_id) q = q.eq('telegram_id', d.telegram_id);
-        if (scope) q = q.in('telegram_id', scope.ids);
+        if (allowIds) q = q.in('telegram_id', allowIds);
         const x = chk(await q).data;
         att = att.concat(x);
         if (x.length < 1000) break;
